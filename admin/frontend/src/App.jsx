@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
+import { NavLink, Routes, Route, Navigate, Outlet, useNavigate, useLocation, useOutletContext } from 'react-router-dom';
 import { 
   Truck, 
   MapPin, 
@@ -34,10 +35,6 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
 
-  // Dashboard navigation states
-  // Active Sidebar Tab: 'dashboard', 'add-driver', 'create-shipment', 'all-shipments', 'fleet-map'
-  const [activeTab, setActiveTab] = useState('dashboard');
-  
   // App-wide state
   const [drivers, setDrivers] = useState([]);
   const [shipments, setShipments] = useState([]);
@@ -47,7 +44,7 @@ export default function App() {
     deliveredShipments: 0,
     pendingShipments: 0
   });
-  
+
   const [socket, setSocket] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -140,9 +137,10 @@ export default function App() {
     }
   };
 
+  const location = useLocation();
   useEffect(() => {
     fetchData();
-  }, [isAuthenticated, activeTab]);
+  }, [isAuthenticated, location.pathname]);
 
   // Flash messages helper
   const showSuccess = (msg) => {
@@ -189,66 +187,133 @@ export default function App() {
     setPassword('');
   };
 
-  if (!isAuthenticated) {
-    return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 font-sans relative overflow-hidden">
-        {/* Background glow effects */}
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl"></div>
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl"></div>
+  return (
+    <Routes>
+      <Route path="/" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/login" element={
+        isAuthenticated ? <Navigate to="/dashboard" replace /> : (
+          <LoginComponent
+            email={email}
+            setEmail={setEmail}
+            password={password}
+            setPassword={setPassword}
+            handleLogin={handleLogin}
+            loginError={loginError}
+            loginLoading={loginLoading}
+          />
+        )
+      } />
+      <Route element={
+        <AdminLayout
+          isAuthenticated={isAuthenticated}
+          handleLogout={handleLogout}
+          loading={loading}
+          error={error}
+          success={success}
+          metrics={metrics}
+          drivers={drivers}
+          shipments={shipments}
+          fetchData={fetchData}
+          showSuccess={showSuccess}
+          showError={showError}
+        />
+      }>
+        <Route path="/dashboard" element={<DashboardMetricsView />} />
+        <Route path="/onboard-driver" element={<AddDriverView />} />
+        <Route path="/new-shipment" element={<CreateShipmentView />} />
+        <Route path="/all-shipments" element={<AllShipmentsView />} />
+        <Route path="/live-fleet-map" element={<FleetMapView />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}
 
-        <div className="w-full max-w-md bg-slate-900/60 border border-slate-800 rounded-3xl p-8 backdrop-blur-md shadow-2xl relative z-10 animate-fadeIn premium-glow">
-          <div className="flex flex-col items-center mb-8">
-            <div className="bg-indigo-600 p-3 rounded-2xl text-white shadow-xl shadow-indigo-600/35 mb-4">
-              <Truck className="h-8 w-8 animate-bounce" />
-            </div>
-            <h1 className="text-2xl font-bold bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400 bg-clip-text text-transparent font-outfit text-center">
-              ShipTrack Admin Portal
-            </h1>
-            <p className="text-slate-400 text-xs mt-1 text-center font-medium">Please authenticate to access the dispatch dashboard</p>
+function LoginComponent({ email, setEmail, password, setPassword, handleLogin, loginError, loginLoading }) {
+  return (
+    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 font-sans relative overflow-hidden">
+      {/* Background glow effects */}
+      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-600/10 rounded-full blur-3xl"></div>
+      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-600/10 rounded-full blur-3xl"></div>
+
+      <div className="w-full max-w-md bg-slate-900/60 border border-slate-800 rounded-3xl p-8 backdrop-blur-md shadow-2xl relative z-10 animate-fadeIn premium-glow">
+        <div className="flex flex-col items-center mb-8">
+          <div className="bg-indigo-600 p-3 rounded-2xl text-white shadow-xl shadow-indigo-600/35 mb-4">
+            <Truck className="h-8 w-8 animate-bounce" />
           </div>
-
-          {loginError && (
-            <div className="bg-red-500/10 border border-red-500/20 text-red-200 px-4 py-3 rounded-xl flex items-center gap-3 text-sm mb-6 animate-fadeIn">
-              <AlertCircle className="h-5 w-5 text-red-400 shrink-0" />
-              <span className="font-semibold">{loginError}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} className="space-y-5">
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Admin Email</label>
-              <input
-                type="email"
-                placeholder="admin@shiptrack.com"
-                required
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Password</label>
-              <input
-                type="password"
-                placeholder="••••••••"
-                required
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loginLoading}
-              className="w-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-semibold py-3 rounded-xl text-sm transition shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2"
-            >
-              {loginLoading ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : 'Log In to Dashboard'}
-            </button>
-          </form>
+          <h1 className="text-2xl font-bold bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400 bg-clip-text text-transparent font-outfit text-center">
+            ShipTrack Admin Portal
+          </h1>
+          <p className="text-slate-400 text-xs mt-1 text-center font-medium">Please authenticate to access the dispatch dashboard</p>
         </div>
+
+        {loginError && (
+          <div className="bg-red-500/10 border border-red-500/20 text-red-200 px-4 py-3 rounded-xl flex items-center gap-3 text-sm mb-6 animate-fadeIn">
+            <AlertCircle className="h-5 w-5 text-red-400 shrink-0" />
+            <span className="font-semibold">{loginError}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleLogin} className="space-y-5">
+          <div>
+            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Admin Email</label>
+            <input
+              type="email"
+              placeholder="admin@shiptrack.com"
+              required
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Password</label>
+            <input
+              type="password"
+              placeholder="••••••••"
+              required
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loginLoading}
+            className="w-full bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-semibold py-3 rounded-xl text-sm transition shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2"
+          >
+            {loginLoading ? <Loader2 className="h-4.5 w-4.5 animate-spin" /> : 'Log In to Dashboard'}
+          </button>
+        </form>
       </div>
-    );
+    </div>
+  );
+}
+
+function AdminLayout({
+  isAuthenticated,
+  handleLogout,
+  loading,
+  error,
+  success,
+  metrics,
+  drivers,
+  shipments,
+  fetchData,
+  showSuccess,
+  showError
+}) {
+  const location = useLocation();
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />;
   }
+
+  const getHeaderTitle = () => {
+    const path = location.pathname.substring(1);
+    if (!path) return 'Dashboard';
+    return path.replace('-', ' ');
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex font-sans">
@@ -271,61 +336,71 @@ export default function App() {
 
           {/* Nav Items */}
           <nav className="p-4 space-y-1.5">
-            <button
-              onClick={() => setActiveTab('dashboard')}
-              className={`w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
-                activeTab === 'dashboard' 
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-850'
-              }`}
+            <NavLink
+              to="/dashboard"
+              className={({ isActive }) =>
+                `w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
+                  isActive 
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
+                    : 'text-slate-400 hover:text-white hover:bg-slate-850'
+                }`
+              }
             >
               <LayoutDashboard className="h-4.5 w-4.5" />
               Metrics Dashboard
-            </button>
-            <button
-              onClick={() => setActiveTab('add-driver')}
-              className={`w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
-                activeTab === 'add-driver' 
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-850'
-              }`}
+            </NavLink>
+            <NavLink
+              to="/onboard-driver"
+              className={({ isActive }) =>
+                `w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
+                  isActive 
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
+                    : 'text-slate-400 hover:text-white hover:bg-slate-850'
+                }`
+              }
             >
               <UserPlus className="h-4.5 w-4.5" />
               Onboard Driver
-            </button>
-            <button
-              onClick={() => setActiveTab('create-shipment')}
-              className={`w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
-                activeTab === 'create-shipment' 
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-850'
-              }`}
+            </NavLink>
+            <NavLink
+              to="/new-shipment"
+              className={({ isActive }) =>
+                `w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
+                  isActive 
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
+                    : 'text-slate-400 hover:text-white hover:bg-slate-850'
+                }`
+              }
             >
               <Plus className="h-4.5 w-4.5" />
               New Shipment
-            </button>
-            <button
-              onClick={() => setActiveTab('all-shipments')}
-              className={`w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
-                activeTab === 'all-shipments' 
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-850'
-              }`}
+            </NavLink>
+            <NavLink
+              to="/all-shipments"
+              className={({ isActive }) =>
+                `w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
+                  isActive 
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
+                    : 'text-slate-400 hover:text-white hover:bg-slate-850'
+                }`
+              }
             >
               <Layers className="h-4.5 w-4.5" />
               All Shipments
-            </button>
-            <button
-              onClick={() => setActiveTab('fleet-map')}
-              className={`w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
-                activeTab === 'fleet-map' 
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-850'
-              }`}
+            </NavLink>
+            <NavLink
+              to="/live-fleet-map"
+              className={({ isActive }) =>
+                `w-full px-4 py-3 rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-3 ${
+                  isActive 
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20' 
+                    : 'text-slate-400 hover:text-white hover:bg-slate-850'
+                }`
+              }
             >
               <MapIcon className="h-4.5 w-4.5" />
               Live Fleet Map
-            </button>
+            </NavLink>
           </nav>
         </div>
 
@@ -359,7 +434,7 @@ export default function App() {
         <header className="h-16 border-b border-slate-850 px-8 flex items-center justify-between bg-slate-900/20">
           <div className="flex items-center gap-3">
             <h2 className="text-base font-bold text-white font-outfit capitalize">
-              {activeTab.replace('-', ' ')}
+              {getHeaderTitle()}
             </h2>
             {loading && <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />}
           </div>
@@ -386,46 +461,17 @@ export default function App() {
             </div>
           )}
 
-          {/* TAB VIEWS */}
-          {activeTab === 'dashboard' && (
-            <DashboardMetricsView 
-              metrics={metrics} 
-              drivers={drivers} 
-              shipments={shipments} 
-              onNavigate={setActiveTab} 
-            />
-          )}
-
-          {activeTab === 'add-driver' && (
-            <AddDriverView 
-              drivers={drivers}
-              onRefresh={fetchData} 
-              showSuccess={showSuccess} 
-              showError={showError} 
-            />
-          )}
-
-          {activeTab === 'create-shipment' && (
-            <CreateShipmentView 
-              drivers={drivers} 
-              onRefresh={fetchData} 
-              showSuccess={showSuccess} 
-              showError={showError} 
-            />
-          )}
-
-          {activeTab === 'all-shipments' && (
-            <AllShipmentsView 
-              shipments={shipments} 
-            />
-          )}
-
-          {activeTab === 'fleet-map' && (
-            <FleetMapView 
-              drivers={drivers} 
-              shipments={shipments} 
-            />
-          )}
+          <Outlet context={{
+            drivers,
+            shipments,
+            metrics,
+            loading,
+            error,
+            success,
+            fetchData,
+            showSuccess,
+            showError
+          }} />
         </main>
       </div>
     </div>
@@ -435,7 +481,9 @@ export default function App() {
 // =========================================================
 // 1. DASHBOARD METRICS VIEW COMPONENT
 // =========================================================
-function DashboardMetricsView({ metrics, drivers, shipments, onNavigate }) {
+function DashboardMetricsView() {
+  const { metrics, drivers, shipments } = useOutletContext();
+  const navigate = useNavigate();
   // Get active/in-transit shipments
   const activeShipments = shipments.filter(s => s.status !== 'delivered' && s.status !== 'failed');
 
@@ -450,7 +498,7 @@ function DashboardMetricsView({ metrics, drivers, shipments, onNavigate }) {
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Onboarded Drivers</span>
           <h3 className="text-4xl font-extrabold text-white font-outfit mb-4">{metrics.totalDrivers}</h3>
           <button 
-            onClick={() => onNavigate('add-driver')}
+            onClick={() => navigate('/onboard-driver')}
             className="text-xs text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1 transition"
           >
             + Register a new driver
@@ -473,7 +521,7 @@ function DashboardMetricsView({ metrics, drivers, shipments, onNavigate }) {
           <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1">Pending / Active</span>
           <h3 className="text-4xl font-extrabold text-white font-outfit mb-4">{metrics.pendingShipments}</h3>
           <button 
-            onClick={() => onNavigate('create-shipment')}
+            onClick={() => navigate('/new-shipment')}
             className="text-xs text-amber-400 hover:text-amber-300 font-semibold flex items-center gap-1 transition"
           >
             + Create package dispatch
@@ -494,7 +542,7 @@ function DashboardMetricsView({ metrics, drivers, shipments, onNavigate }) {
               <Compass className="h-8 w-8 text-slate-700 mx-auto mb-2" />
               <p className="text-sm font-semibold text-slate-450 italic">No dispatches in progress.</p>
               <button 
-                onClick={() => onNavigate('create-shipment')} 
+                onClick={() => navigate('/new-shipment')} 
                 className="mt-3 bg-indigo-600/10 hover:bg-indigo-600/20 text-indigo-400 border border-indigo-500/20 text-xs px-4 py-2 rounded-xl transition"
               >
                 Dispatch First Shipment
@@ -589,7 +637,8 @@ function DashboardMetricsView({ metrics, drivers, shipments, onNavigate }) {
 // =========================================================
 // 2. ADD DRIVER VIEW COMPONENT
 // =========================================================
-function AddDriverView({ drivers = [], onRefresh, showSuccess, showError }) {
+function AddDriverView() {
+  const { drivers = [], fetchData: onRefresh, showSuccess, showError } = useOutletContext();
   const [isAdding, setIsAdding] = useState(false);
   const [driverName, setDriverName] = useState('');
   const [driverEmail, setDriverEmail] = useState('');
@@ -929,7 +978,8 @@ function AddDriverView({ drivers = [], onRefresh, showSuccess, showError }) {
 // =========================================================
 // 3. CREATE SHIPMENT VIEW COMPONENT
 // =========================================================
-function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
+function CreateShipmentView() {
+  const { drivers, fetchData: onRefresh, showSuccess, showError } = useOutletContext();
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
   
@@ -1476,7 +1526,8 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
 // =========================================================
 // 4. ALL SHIPMENTS VIEW COMPONENT
 // =========================================================
-function AllShipmentsView({ shipments }) {
+function AllShipmentsView() {
+  const { shipments } = useOutletContext();
   return (
     <div className="bg-slate-900/60 border border-slate-800 rounded-3xl p-6 backdrop-blur-sm animate-fadeIn">
       <h3 className="text-base font-bold text-white mb-6 uppercase tracking-wider font-outfit">
@@ -1556,7 +1607,8 @@ function AllShipmentsView({ shipments }) {
 // =========================================================
 // 5. FLEET MAP VIEW COMPONENT
 // =========================================================
-function FleetMapView({ drivers, shipments }) {
+function FleetMapView() {
+  const { drivers, shipments } = useOutletContext();
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
   const markers = useRef({});
