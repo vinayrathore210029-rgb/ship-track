@@ -1,0 +1,10 @@
+{
+  "name": "shiptrack-driver-root",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "postinstall": "npm install --prefix mobile-app",
+    "dev": "npm run web --prefix mobile-app",
+    "start": "npm start --prefix mobile-app"
+  }
+}
