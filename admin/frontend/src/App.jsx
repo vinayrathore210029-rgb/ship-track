@@ -932,9 +932,18 @@ function AddDriverView({ drivers = [], onRefresh, showSuccess, showError }) {
 function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
   const [recipientName, setRecipientName] = useState('');
   const [recipientPhone, setRecipientPhone] = useState('');
+  
+  // Structured Address Fields
+  const [village, setVillage] = useState('');
+  const [tehsil, setTehsil] = useState('');
+  const [district, setDistrict] = useState('');
+  const [state, setState] = useState('');
+  const [fullAddress, setFullAddress] = useState('');
+  const [pincode, setPincode] = useState('');
+  
   const [destinationAddress, setDestinationAddress] = useState('');
-  const [destLat, setDestLat] = useState('28.6139'); // Default coordinates (Delhi)
-  const [destLng, setDestLng] = useState('77.2090');
+  const [destLat, setDestLat] = useState('22.7196'); // Default coordinates (Indore Warehouse)
+  const [destLng, setDestLng] = useState('75.8577');
   const [assignedDriver, setAssignedDriver] = useState('');
   const [parcelType, setParcelType] = useState('Document');
   const [parcelWeight, setParcelWeight] = useState('');
@@ -946,13 +955,59 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markerRef = useRef(null);
+  const routeLineRef = useRef(null);
+
+  // Auto-assemble complete address
+  useEffect(() => {
+    if (village || tehsil || district || state || pincode || fullAddress) {
+      const parts = [];
+      if (village) parts.push(`Village: ${village}`);
+      if (tehsil) parts.push(`Tehsil: ${tehsil}`);
+      if (district) parts.push(`District: ${district}`);
+      if (state) parts.push(`State: ${state}`);
+      if (pincode) parts.push(`Pincode: ${pincode}`);
+      if (fullAddress) parts.push(`Landmark: ${fullAddress}`);
+      setDestinationAddress(parts.join(', '));
+    } else {
+      setDestinationAddress('');
+    }
+  }, [village, tehsil, district, state, pincode, fullAddress]);
+
+  // Debounced Geocoding
+  useEffect(() => {
+    if (!village && !tehsil && !district && !state) return;
+
+    const queryParts = [village, tehsil, district, state, pincode, 'India'].filter(Boolean);
+    const searchQuery = queryParts.join(', ');
+
+    const delayDebounceFn = setTimeout(async () => {
+      try {
+        const response = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchQuery)}&format=json&limit=1`, {
+          headers: {
+            'User-Agent': 'ShipTrack-App-Admin'
+          }
+        });
+        const data = await response.json();
+        if (data && data.length > 0) {
+          const lat = parseFloat(data[0].lat);
+          const lng = parseFloat(data[0].lon);
+          setDestLat(lat.toFixed(6));
+          setDestLng(lng.toFixed(6));
+        }
+      } catch (err) {
+        console.error('Nominatim geocoding error:', err);
+      }
+    }, 1500);
+
+    return () => clearTimeout(delayDebounceFn);
+  }, [village, tehsil, district, state, pincode]);
 
   // Initialize Map Picker
   useEffect(() => {
     if (!mapContainerRef.current) return;
 
-    const startCoords = [28.6139, 77.2090];
-    const map = window.L.map(mapContainerRef.current).setView(startCoords, 12);
+    const startCoords = [22.7196, 75.8577]; // Indore Warehouse
+    const map = window.L.map(mapContainerRef.current).setView(startCoords, 11);
     mapInstanceRef.current = map;
 
     window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -962,12 +1017,43 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
 
     mapContainerRef.current.classList.add('dark-map');
 
-    // Interactive picker marker
+    // Indore Warehouse Marker (Origin)
+    const warehouseIcon = window.L.divIcon({
+      html: `
+        <div class="relative flex items-center justify-center">
+          <div class="h-8 w-8 rounded-full bg-indigo-650 border-2 border-slate-900 shadow-md shadow-indigo-600/50 flex items-center justify-center text-white text-base">
+            🏢
+          </div>
+        </div>
+      `,
+      className: 'warehouse-ico',
+      iconSize: [32, 32],
+      iconAnchor: [16, 16]
+    });
+    window.L.marker(startCoords, { icon: warehouseIcon })
+      .bindPopup('<b>Indore Central Warehouse (Origin)</b>')
+      .addTo(map);
+
+    // Interactive picker marker (Destination)
+    const destinationIcon = window.L.divIcon({
+      html: `
+        <div class="relative flex items-center justify-center">
+          <div class="h-8 w-8 rounded-full bg-rose-600 border-2 border-slate-900 shadow-md shadow-rose-600/50 flex items-center justify-center text-white">
+            📍
+          </div>
+        </div>
+      `,
+      className: 'dest-ico',
+      iconSize: [32, 32],
+      iconAnchor: [16, 16]
+    });
+
     const marker = window.L.marker(startCoords, {
-      draggable: true
+      draggable: true,
+      icon: destinationIcon
     }).addTo(map);
     markerRef.current = marker;
-    marker.bindPopup('Destination Coordinates Picker (Drag to set)').openPopup();
+    marker.bindPopup('Destination Coordinates Picker (Drag to fine-tune)').openPopup();
 
     marker.on('dragend', function (e) {
       const position = marker.getLatLng();
@@ -984,6 +1070,10 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
 
     return () => {
       if (mapInstanceRef.current) {
+        if (routeLineRef.current) {
+          mapInstanceRef.current.removeLayer(routeLineRef.current);
+          routeLineRef.current = null;
+        }
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
         markerRef.current = null;
@@ -991,12 +1081,93 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
     };
   }, []);
 
+  // Update Route Polyline
+  const updateRouteLine = async (destCoords) => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (routeLineRef.current) {
+      map.removeLayer(routeLineRef.current);
+      routeLineRef.current = null;
+    }
+
+    const start = [22.7196, 75.8577]; // Indore Warehouse
+
+    // If destination is same as start warehouse, do not draw line
+    if (Math.abs(destCoords[0] - start[0]) < 0.0001 && Math.abs(destCoords[1] - start[1]) < 0.0001) {
+      map.setView(start, 11);
+      return;
+    }
+
+    try {
+      const response = await fetch(`https://router.project-osrm.org/route/v1/driving/${start[1]},${start[0]};${destCoords[1]},${destCoords[0]}?overview=full&geometries=geojson`);
+      const data = await response.json();
+
+      if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+        const routeCoords = data.routes[0].geometry.coordinates.map(coord => [coord[1], coord[0]]);
+        const polyline = window.L.polyline(routeCoords, {
+          color: '#6366f1',
+          weight: 5,
+          opacity: 0.85
+        }).addTo(map);
+        routeLineRef.current = polyline;
+
+        const bounds = window.L.latLngBounds([start, destCoords]);
+        map.fitBounds(bounds, { padding: [50, 50] });
+      } else {
+        throw new Error('No route found in OSRM');
+      }
+    } catch (err) {
+      console.warn('OSRM routing failed, drawing straight fallback line:', err);
+      const polyline = window.L.polyline([start, destCoords], {
+        color: '#ef4444',
+        weight: 3,
+        opacity: 0.7,
+        dashArray: '8, 8'
+      }).addTo(map);
+      routeLineRef.current = polyline;
+
+      const bounds = window.L.latLngBounds([start, destCoords]);
+      map.fitBounds(bounds, { padding: [50, 50] });
+    }
+  };
+
+  // Sync Marker position and Route Line when coordinates state changes
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const marker = markerRef.current;
+    if (!map || !marker || !destLat || !destLng) return;
+
+    const lat = parseFloat(destLat);
+    const lng = parseFloat(destLng);
+    if (isNaN(lat) || isNaN(lng)) return;
+
+    const currentLatLng = marker.getLatLng();
+    if (currentLatLng.lat.toFixed(6) !== lat.toFixed(6) || currentLatLng.lng.toFixed(6) !== lng.toFixed(6)) {
+      marker.setLatLng([lat, lng]);
+    }
+
+    updateRouteLine([lat, lng]);
+  }, [destLat, destLng]);
+
   const handleCreateShipment = async (e) => {
     e.preventDefault();
     if (!assignedDriver) {
       showError('Please select a driver to dispatch this shipment.');
       return;
     }
+
+    // Structured Address Validation
+    if (!village.trim() || !tehsil.trim() || !district.trim() || !state.trim() || !pincode.trim()) {
+      showError('Please fill in all structured address fields (Village, Tehsil, District, State, Pincode).');
+      return;
+    }
+    const pinRegex = /^[0-9]{6}$/;
+    if (!pinRegex.test(pincode.trim())) {
+      showError('Pincode must be exactly 6 digits.');
+      return;
+    }
+
     setLoading(true);
     try {
       const response = await fetch(`${BACKEND_URL}/api/shipments`, {
@@ -1021,7 +1192,15 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
       showSuccess(`Dispatch created successfully! Tracking ID: ${data.trackingId}`);
       setRecipientName('');
       setRecipientPhone('');
+      setVillage('');
+      setTehsil('');
+      setDistrict('');
+      setState('');
+      setFullAddress('');
+      setPincode('');
       setDestinationAddress('');
+      setDestLat('22.7196');
+      setDestLng('75.8577');
       setAssignedDriver('');
       setParcelType('Document');
       setParcelWeight('');
@@ -1077,16 +1256,89 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Destination Address</label>
-            <input
-              type="text"
-              placeholder="45, Saket Block, New Delhi"
-              required
-              value={destinationAddress}
-              onChange={e => setDestinationAddress(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500 transition"
-            />
+          {/* Structured Indian Rural Address Fields */}
+          <div className="space-y-4 bg-slate-950/40 border border-slate-850 rounded-2xl p-4">
+            <h3 className="text-xs font-bold text-indigo-400 uppercase tracking-wider flex items-center gap-2">
+              <MapPin className="h-3.5 w-3.5" /> Destination Address Details
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Village / Area Name</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Rangwasa"
+                  required
+                  value={village}
+                  onChange={e => setVillage(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Tehsil / Taluka</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Depalpur"
+                  required
+                  value={tehsil}
+                  onChange={e => setTehsil(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">District</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Indore"
+                  required
+                  value={district}
+                  onChange={e => setDistrict(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">State</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Madhya Pradesh"
+                  required
+                  value={state}
+                  onChange={e => setState(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Full Address / Landmark</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Near Shiv Mandir"
+                  value={fullAddress}
+                  onChange={e => setFullAddress(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Pincode</label>
+                <input
+                  type="text"
+                  placeholder="e.g. 453115"
+                  required
+                  value={pincode}
+                  onChange={e => setPincode(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 transition"
+                />
+              </div>
+            </div>
+
+            <p className="text-[10px] text-slate-500 italic">
+              ℹ️ Enter accurate village and district details for precise delivery tracking.
+            </p>
           </div>
 
           {/* Location coordinate feedback */}
@@ -1100,7 +1352,7 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
               <span className="font-mono text-slate-300 font-bold">{destLng}</span>
             </div>
             <div className="col-span-2 text-[10px] text-indigo-400 italic">
-              💡 Tip: Click on the map to set delivery coordinates automatically.
+              💡 Tip: Click on the map or drag the red marker to fine-tune delivery coordinates.
             </div>
           </div>
 
@@ -1207,9 +1459,9 @@ function CreateShipmentView({ drivers, onRefresh, showSuccess, showError }) {
           </button>
         </form>
       </div>
-
+      
       {/* Map picker widget (7 columns) */}
-      <div className="lg:col-span-7 bg-slate-900/60 border border-slate-800 rounded-3xl p-4 flex flex-col h-[525px] overflow-hidden">
+      <div className="lg:col-span-7 bg-slate-900/60 border border-slate-800 rounded-3xl p-4 flex flex-col h-[650px] overflow-hidden">
         <div className="flex items-center gap-2 mb-3 px-2">
           <MapIcon className="h-5 w-5 text-indigo-400" />
           <h3 className="text-base font-bold font-outfit text-white">Click Map to Set Destination</h3>
